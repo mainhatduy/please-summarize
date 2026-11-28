@@ -4,6 +4,8 @@ __pycache__
 venv
 .venv
 app/database/fortune_history.json
+app/database/fortune_v2_history.json
+.log/
 *.ipynb
 draft
 .ruff_cache

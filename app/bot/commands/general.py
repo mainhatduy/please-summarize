@@ -12,6 +12,7 @@ async def help_cmd(ctx):
         "`.tomtat [n] [@user]` – Tóm tắt n tin nhắn gần nhất (mặc định 50, tối đa 500)\n"
         "`.tomtat_time [giờ] [@user]` – Tóm tắt tin nhắn trong n giờ qua (mặc định 1, tối đa 12)\n"
         "`.get_luck` – Roll vận may hôm nay (1 lần/ngày, reset 00:00)\n"
+        "`.get_luck_v2` (hoặc `.luck2`) – Roll vận may kèm ảnh pixel art do AI sinh (1 lần/ngày)\n"
         "`.taixiu` (hoặc `.tx`) – Chơi Tài Xỉu 3 xúc xắc (kèm chẵn lẻ)\n"
         "`.xinkeo <lời khấn>` (hoặc `.xk`) – Xin keo truyền thống\n"
         "`.tarot <câu hỏi>` – Xem bói Tarot (1 lá chính, 3 lá phụ)\n"

@@ -196,6 +196,10 @@ Anyone in the Group DM can use the following commands:
 *   `.play <song name or YouTube link>`: Ask the bot to join the call (if not already in) and play music from YouTube (supports search by name or direct link).
 *   `.leave` (or `.stop`): Stop playback and disconnect the bot from the voice call.
 
+### 🎲 Divination & Pixel-Art Luck commands
+*   `.get_luck` (or `.luck`, `.vanmay`): Roll your daily luck tier, symbol, and Gemini fortune reading (once per day).
+*   `.get_luck_v2` (or `.luck2`, `.luck_v2`, `.vanmay2`): Roll your daily luck tier with a Gemini-invented symbol and a `256×256` pixel-art sprite generated locally by the vendored `mini-pixel-art` (`m-p1`) ONNX model (serialized 1-thread queue for 1-CPU / 2-GB-RAM servers; separate once-per-day limit).
+
 ```bash
 docker build -t discord-summarizer-bot .
 docker rm -f discord-bot

@@ -6,6 +6,7 @@ from app.services.facebook import FacebookService
 from app.services.fortune import FortuneService
 from app.services.kinhdich import KinhDichService
 from app.services.music import MusicService
+from app.services.pixel_art import PixelArtService
 from app.services.summarize import SummarizeService
 from app.services.taixiu import TaiXiuService
 from app.services.tarot import TarotService
@@ -18,6 +19,7 @@ summarize_service = SummarizeService()
 music_service = MusicService()
 facebook_service = FacebookService()
 fortune_service = FortuneService()
+pixel_art_service = PixelArtService()
 taixiu_service = TaiXiuService()
 xinkeo_service = XinKeoService()
 tarot_service = TarotService()

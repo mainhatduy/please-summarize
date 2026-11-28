@@ -3,6 +3,7 @@ import pytest
 from app.core.config import Config
 from app.services.fortune import TIERS, FortuneService
 from app.services.kinhdich import HEXAGRAMS, KinhDichService
+from app.services.pixel_art import PixelArtService
 from app.services.summarize import SummarizeService
 from app.services.tarot import TarotService
 from app.services.xinkeo import XinKeoService
@@ -39,6 +40,24 @@ def test_fortune_feature_calls_gemini() -> None:
 
     assert result.strip()
     assert result != tier.fortune_msg
+
+
+def test_fortune_v2_feature_calls_gemini() -> None:
+    service = FortuneService()
+    vocab = PixelArtService(idle_unload_seconds=0).vocab
+    tier = TIERS[1]
+
+    spec = service.generate_v2_spec(
+        tier,
+        ["Tối nay uống trà sữa rồi leo rank cùng anh em thôi."],
+        vocab_words=vocab.keys(),
+    )
+
+    assert not spec.used_fallback
+    assert spec.symbol.strip()
+    assert spec.pixel_prompt.strip()
+    assert spec.fortune_msg.strip()
+    assert all(word in vocab for word in spec.pixel_prompt.split())
 
 
 def test_xinkeo_feature_calls_gemini() -> None:

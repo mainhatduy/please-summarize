@@ -10,12 +10,17 @@ import json
 import logging
 import os
 import random
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import Path
 
 from google import genai
+from google.genai import types
+from pydantic import BaseModel, Field
 
 from app.core.config import Config
+from app.services.pixel_art import VIEW_WORDS, extract_words
 
 log = logging.getLogger("bot.fortune")
 
@@ -162,47 +167,287 @@ _TIER_WEIGHTS = [t.weight for t in TIERS]
 
 
 # ── Cooldown tracker (JSON File Persistence) ──────────────────────────────────
-HISTORY_FILE = os.path.join(
+_DB_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "database",
-    "fortune_history.json",
 )
+HISTORY_FILE = os.path.join(_DB_DIR, "fortune_history.json")
+HISTORY_V2_FILE = os.path.join(_DB_DIR, "fortune_v2_history.json")
+
+_V2_PROMPT_STOP_WORDS = frozenset(
+    {"with", "a", "an", "the", "in", "of", "on", "and", "colors", "it", "its", "at", "to"}
+)
+
+_FALLBACK_V2_SPECS: dict[str, list[tuple[str, str]]] = {
+    "SSS": [
+        ("🐉 Rồng Vàng Thần Thoại", "front-view golden dragon with glowing crown and sparkles"),
+        ("💎 Tinh Thể Phượng Hoàng", "front-view phoenix with glowing crystal and diamond"),
+        ("👑 Vương Miện Thiên Đế", "front-view golden crown with glowing ruby gem"),
+    ],
+    "S": [
+        ("🦊 Cáo Ngọc Hoàng Kim", "front-view cute golden fox with glowing star"),
+        ("🧪 Lọ Thuốc Đại Cát", "front-view red glowing potion bottle with golden sparkles"),
+        ("🔑 Chìa Khóa Kho Báu", "three-quarter-view ornate golden key with emerald gem"),
+    ],
+    "A": [
+        ("🐱 Mèo Tinh Anh", "front-view cute cat with blue wizard hat"),
+        ("🦋 Bướm Ánh Trăng", "front-view glowing blue butterfly with sparkles"),
+        ("🍓 Dâu Tây Ngọt Lành", "front-view bright red strawberry with green leaf"),
+    ],
+    "B": [
+        ("🐢 Rùa Thong Thả", "side-view cute green turtle with wooden shell"),
+        ("🦆 Vịt Bình Yên", "side-view cute white duck with tiny orange beak"),
+        ("🍄 Nấm Rừng An Nhiên", "front-view cute red mushroom with white spots"),
+    ],
+    "C": [
+        ("🐸 Ếch Ngơ Ngác", "front-view sleepy green frog with tiny crown"),
+        ("🍋 Chanh Chua Lè", "front-view yellow lemon with green leaf"),
+        ("🛡️ Khiên Gỗ Sứt Mẻ", "front-view cracked wooden shield with iron rim"),
+    ],
+    "D": [
+        ("💀 Đầu Lâu Hẩm Hiu", "front-view cracked skull with glowing purple eyes"),
+        ("👻 Hồn Ma Bơ Vơ", "front-view tiny sleepy ghost with blue glow"),
+        ("🧪 Bình Độc Vỡ Nát", "front-view cracked dark green bottle with purple slime"),
+    ],
+}
+
+
+def _load_json_history(history_file: str | Path) -> dict[str, str]:
+    path = Path(history_file)
+    if not path.exists():
+        return {}
+    try:
+        with path.open(encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        log.error("[fortune] Lỗi khi load history file %s: %s", path, e)
+        return {}
+
+
+def _save_json_history(history_file: str | Path, history: dict[str, str]) -> None:
+    path = Path(history_file)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as f:
+            json.dump(history, f, indent=4, ensure_ascii=False)
+    except Exception as e:
+        log.error("[fortune] Lỗi khi save history file %s: %s", path, e)
+
+
+def _has_rolled_today(history: dict[str, str], user_id: int, today: date) -> bool:
+    user_key = str(user_id)
+    if user_key not in history:
+        return False
+    try:
+        last_roll_dt = datetime.fromisoformat(history[user_key])
+        return last_roll_dt.date() == today
+    except Exception as e:
+        log.error("[fortune] Lỗi khi parse thời gian roll cũ của user %s: %s", user_id, e)
+        return False
 
 
 def load_history() -> dict[str, str]:
-    if not os.path.exists(HISTORY_FILE):
-        return {}
-    try:
-        with open(HISTORY_FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        log.error(f"[fortune] Lỗi khi load history file: {e}")
-        return {}
+    """Load daily fortune history for `.get_luck`."""
+    return _load_json_history(HISTORY_FILE)
 
 
-def save_history(history: dict[str, str]):
-    try:
-        os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(history, f, indent=4, ensure_ascii=False)
-    except Exception as e:
-        log.error(f"[fortune] Lỗi khi save history file: {e}")
+def save_history(history: dict[str, str]) -> None:
+    """Persist daily fortune history for `.get_luck`."""
+    _save_json_history(HISTORY_FILE, history)
+
+
+class _FortuneV2Payload(BaseModel):
+    symbol: str = Field(description="1 emoji followed by a creative Vietnamese fortune symbol name")
+    pixel_prompt: str = Field(
+        description=(
+            "Short 4-9 word English pixel-art sprite phrase starting with a view word "
+            "(front-view, three-quarter-view, side-view, or top-down)"
+        )
+    )
+    fortune_msg: str = Field(description="2-3 witty Vietnamese fortune sentences")
 
 
 @dataclass
 class FortuneResult:
+    """Result returned by `.get_luck`."""
+
     tier: Tier
     symbol: str
     fortune_msg: str = ""  # Lời bình do Gemini sinh
     already_rolled: bool = False
 
 
-class FortuneService:
-    """Xử lý logic random vận may theo ngày."""
+@dataclass
+class FortuneV2Spec:
+    """Generated symbol, pixel-art prompt, and fortune text for `.get_luck_v2`."""
 
-    def __init__(self):
-        self.client = genai.Client(api_key=Config.GEMINI_API_KEY)
+    tier: Tier
+    symbol: str
+    pixel_prompt: str
+    fortune_msg: str
+    used_fallback: bool = False
+
+
+class FortuneService:
+    """Xử lý logic random vận may theo ngày cho cả `.get_luck` và `.get_luck_v2`."""
+
+    def __init__(
+        self,
+        client: genai.Client | None = None,
+        history_file: str | Path | None = None,
+        history_v2_file: str | Path | None = None,
+    ) -> None:
+        """Initialize the fortune service with Gemini client and history paths.
+
+        Args:
+            client: Optional pre-configured Gemini client (mainly for tests).
+            history_file: Path to `.get_luck` daily history JSON file.
+            history_v2_file: Path to `.get_luck_v2` daily history JSON file.
+        """
+        self.client = client or genai.Client(api_key=Config.GEMINI_API_KEY)
         self.model = Config.MODEL_NAME
+        self.history_file = str(history_file or HISTORY_FILE)
+        self.history_v2_file = str(history_v2_file or HISTORY_V2_FILE)
+
+    def has_rolled_v2_today(self, user_id: int) -> bool:
+        """Check whether a user has already completed `.get_luck_v2` today.
+
+        Args:
+            user_id: Discord user ID.
+
+        Returns:
+            True if a v2 roll timestamp for today exists in history.
+        """
+        history = _load_json_history(self.history_v2_file)
+        return _has_rolled_today(history, user_id, date.today())
+
+    def record_v2_roll(self, user_id: int) -> None:
+        """Record today's `.get_luck_v2` roll timestamp for the user.
+
+        Args:
+            user_id: Discord user ID.
+        """
+        history = _load_json_history(self.history_v2_file)
+        history[str(user_id)] = datetime.now().isoformat()
+        _save_json_history(self.history_v2_file, history)
+
+    @staticmethod
+    def roll_v2_tier() -> Tier:
+        """Sample a luck tier using the configured tier weights.
+
+        Returns:
+            Selected ``Tier`` dataclass instance.
+        """
+        return random.SystemRandom().choices(TIERS, weights=_TIER_WEIGHTS, k=1)[0]
+
+    @staticmethod
+    def _validate_pixel_prompt(
+        prompt: str,
+        vocab_words: set[str] | frozenset[str] | None,
+    ) -> str | None:
+        """Keep only known vocabulary tokens and ensure enough content words remain."""
+        tokens = extract_words(prompt)
+        if not tokens:
+            return None
+        if vocab_words is not None:
+            tokens = [word for word in tokens if word in vocab_words]
+        tokens = tokens[:12]
+        content_words = [
+            word for word in tokens if word not in VIEW_WORDS and word not in _V2_PROMPT_STOP_WORDS
+        ]
+        if len(content_words) < 2:
+            return None
+        return " ".join(tokens)
+
+    @staticmethod
+    def _pick_fallback_v2_spec(tier: Tier) -> tuple[str, str]:
+        candidates = _FALLBACK_V2_SPECS.get(tier.name, _FALLBACK_V2_SPECS["B"])
+        return random.SystemRandom().choice(candidates)
+
+    def generate_v2_spec(
+        self,
+        tier: Tier,
+        messages: list[str],
+        vocab_words: Iterable[str] | None = None,
+    ) -> FortuneV2Spec:
+        """Generate a dynamic symbol, vocabulary-safe pixel prompt, and fortune text.
+
+        Args:
+            tier: Rolled luck tier for the user.
+            messages: Up to 77 recent messages from the user in the current channel.
+            vocab_words: Allowed lowercase English vocabulary words for the pixel
+                model. When provided, invalid prompts fall back to curated prompts.
+
+        Returns:
+            ``FortuneV2Spec`` ready for image synthesis and Discord formatting.
+        """
+        vocab_set = frozenset(vocab_words) if vocab_words is not None else None
+        fallback_symbol, fallback_prompt = self._pick_fallback_v2_spec(tier)
+
+        chat_log = (
+            "\n".join(messages) if messages else "(User chưa có tin nhắn gần đây trong kênh.)"
+        )
+        prompt = (
+            "Bạn là nhà tiên tri pixel-art hài hước trên Discord.\n"
+            f"User vừa roll được Tier **{tier.name}** ({tier.label.strip()}) "
+            f"(ý nghĩa gốc: {tier.fortune_msg.split(chr(10))[0]}).\n\n"
+            "Hãy dựa vào tin nhắn gần đây của user và mức độ may/xui của Tier để SÁNG TẠO MỚI:\n"
+            "1. `symbol`: 1 emoji phù hợp + tên biểu tượng/linh vật/vật phẩm bản mệnh bằng tiếng Việt "
+            "(2-5 từ, độc đáo, hài hước, gắn với ngữ cảnh chat hoặc tính cách user, không lặp lại kiểu cũ nhàm chán).\n"
+            "2. `pixel_prompt`: Cụm danh từ tiếng Anh đơn giản dài 4-9 từ để mô tả ĐÚNG 1 sprite 16x16 "
+            "cho biểu tượng đó. Bắt buộc bắt đầu bằng một góc nhìn (`front-view`, `three-quarter-view`, "
+            "`side-view`, hoặc `top-down`), dùng từ vựng tiếng Anh phổ thông (màu sắc + tính từ + danh từ "
+            "vật thể/sinh vật RPG/đồ ăn/động vật dễ vẽ, ví dụ: "
+            "`front-view cute golden cat with glowing crown`, "
+            "`three-quarter-view cracked rusty shield with green moss`).\n"
+            "3. `fortune_msg`: 2-3 câu luận giải vận may HÔM NAY bằng tiếng Việt, hài hước, dí dỏm, "
+            "không chào hỏi, liên hệ khéo tới biểu tượng vừa tạo và tin nhắn user.\n\n"
+            f"Tin nhắn gần đây của user:\n{chat_log}"
+        )
+
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=_FortuneV2Payload,
+                ),
+            )
+            raw_text = (response.text or "").strip()
+            payload = _FortuneV2Payload.model_validate_json(raw_text)
+            symbol = payload.symbol.strip() or fallback_symbol
+            fortune_msg = payload.fortune_msg.strip() or tier.fortune_msg
+            validated_prompt = self._validate_pixel_prompt(payload.pixel_prompt, vocab_set)
+            if validated_prompt is None:
+                log.warning(
+                    "[fortune_v2] Prompt '%s' không đủ từ trong vocab, dùng prompt fallback.",
+                    payload.pixel_prompt,
+                )
+                return FortuneV2Spec(
+                    tier=tier,
+                    symbol=symbol,
+                    pixel_prompt=fallback_prompt,
+                    fortune_msg=fortune_msg,
+                    used_fallback=True,
+                )
+            return FortuneV2Spec(
+                tier=tier,
+                symbol=symbol,
+                pixel_prompt=validated_prompt,
+                fortune_msg=fortune_msg,
+                used_fallback=False,
+            )
+        except Exception as e:
+            log.error("[fortune_v2] Lỗi Gemini khi tạo spec v2: %s", e, exc_info=True)
+            return FortuneV2Spec(
+                tier=tier,
+                symbol=fallback_symbol,
+                pixel_prompt=fallback_prompt,
+                fortune_msg=tier.fortune_msg,
+                used_fallback=True,
+            )
 
     def generate_fortune_msg(self, tier: Tier, symbol: str, messages: list[str]) -> str:
         """Gọi Gemini sinh lời bình vận may dựa trên tin nhắn thực của user."""
@@ -241,16 +486,11 @@ class FortuneService:
                       Nếu None/rỗng, dùng fortune_msg mặc định của Tier.
         """
         today = date.today()
-        history = load_history()
+        history = _load_json_history(self.history_file)
         user_key = str(user_id)
 
-        if user_key in history:
-            try:
-                last_roll_dt = datetime.fromisoformat(history[user_key])
-                if last_roll_dt.date() == today:
-                    return FortuneResult(tier=None, symbol="", already_rolled=True)  # type: ignore[arg-type]
-            except Exception as e:
-                log.error(f"[fortune] Lỗi khi parse thời gian roll cũ của user {user_id}: {e}")
+        if _has_rolled_today(history, user_id, today):
+            return FortuneResult(tier=None, symbol="", already_rolled=True)  # type: ignore[arg-type]
 
         secure_random = random.SystemRandom()
         tier: Tier = secure_random.choices(TIERS, weights=_TIER_WEIGHTS, k=1)[0]
@@ -258,7 +498,7 @@ class FortuneService:
         fortune_msg = self.generate_fortune_msg(tier, symbol, messages or [])
 
         history[user_key] = datetime.now().isoformat()
-        save_history(history)
+        _save_json_history(self.history_file, history)
         return FortuneResult(
             tier=tier, symbol=symbol, fortune_msg=fortune_msg, already_rolled=False
         )
