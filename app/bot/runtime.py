@@ -2,8 +2,10 @@
 
 from discord.ext import commands
 
+from app.services.danh_hieu import DanhHieuService
 from app.services.facebook import FacebookService
 from app.services.fortune import FortuneService
+from app.services.gacha import GachaService
 from app.services.kinhdich import KinhDichService
 from app.services.music import MusicService
 from app.services.pixel_art import PixelArtService
@@ -21,6 +23,8 @@ facebook_service = FacebookService()
 fortune_service = FortuneService()
 pixel_art_service = PixelArtService()
 taixiu_service = TaiXiuService()
+gacha_service = GachaService()
+danh_hieu_service = DanhHieuService()
 xinkeo_service = XinKeoService()
 tarot_service = TarotService()
 kinhdich_service = KinhDichService()
