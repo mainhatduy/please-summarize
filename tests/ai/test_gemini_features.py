@@ -1,12 +1,12 @@
 import pytest
 
 from app.core.config import Config
-from app.services.fortune import TIERS, FortuneService
-from app.services.kinhdich import HEXAGRAMS, KinhDichService
-from app.services.pixel_art import PixelArtService
-from app.services.summarize import SummarizeService
-from app.services.tarot import TarotService
-from app.services.xinkeo import XinKeoService
+from app.features.kinhdich.service import HEXAGRAMS, KinhDichService
+from app.features.luck.pixel_art import PixelArtService
+from app.features.luck.service import TIERS, FortuneService
+from app.features.summarize.service import SummarizeService
+from app.features.tarot.service import TarotService
+from app.features.xinkeo.service import XinKeoService
 
 pytestmark = pytest.mark.ai
 

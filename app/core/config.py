@@ -3,7 +3,9 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_DEFAULT_PIXEL_MODEL_DIR = str(Path(__file__).resolve().parent.parent / "models" / "mini_pixel_art")
+_DEFAULT_PIXEL_MODEL_DIR = str(
+    Path(__file__).resolve().parent.parent / "features" / "luck" / "model"
+)
 
 
 class Settings(BaseSettings):
@@ -21,7 +23,15 @@ class Settings(BaseSettings):
     PIXEL_MAX_QUEUE: int = Field(default=3, ge=1)
     PIXEL_IDLE_UNLOAD_SECONDS: float = Field(default=120.0, ge=0.0)
     PIXEL_INFERENCE_TIMEOUT_SECONDS: float = Field(default=25.0, gt=0.0)
+    # Comma-separated feature folder names under app/features to skip, e.g. "gacha,music".
+    DISABLED_FEATURES: str = Field(default="")
+
+    @property
+    def disabled_features(self) -> frozenset[str]:
+        return frozenset(
+            name.strip().lower() for name in self.DISABLED_FEATURES.split(",") if name.strip()
+        )
 
 
-# Create a singleton instance for backward compatibility
+# Process-wide settings instance
 Config = Settings()

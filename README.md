@@ -1,8 +1,6 @@
 # Discord Group Chat Summarizer & Music Self-Bot
 
-This project is a Discord self-bot (running as a personal user account) that provides two main features for private group chats (Group Chat / Group DM):
-1. **Chat summarization:** Collect the latest N messages or messages from the last N hours, send them to the Gemini API for translation, and generate a concise summary in Vietnamese.
-2. **YouTube music playback:** Download the audio stream from YouTube via `yt-dlp` and stream it directly into the group's voice call using `FFmpeg`.
+This project is a Discord self-bot (running as a personal user account) for private group chats (Group Chat / Group DM). It is built from independent, auto-loaded **features**: chat summaries with Gemini, YouTube music in voice calls, automatic TikTok / Facebook Reel downloads, daily luck with AI pixel art, a gacha battle game, Tarot, I Ching, and more. See [Features](#-features) below.
 
 ---
 
@@ -50,6 +48,9 @@ GEMINI_API_KEY=your_gemini_api_key_here
 > 6. Paste this value into `DISCORD_TOKEN` in `.env`.
 
 > [!TIP]
+> **Turn features off (Optional):** set `DISABLED_FEATURES=gacha,music` (feature folder names, comma-separated).
+
+> [!TIP]
 > **How to filter commands by CHANNEL_ID (Optional):**
 > If you want the bot to only respond in a specific Group DM or chat channel, add `CHANNEL_ID=YOUR_CHANNEL_ID` to `.env`. If not set, the bot will respond to commands from any chat it is in.
 
@@ -70,7 +71,7 @@ uv run pre-commit install
 
 The hooks enforce two stages:
 
-- `git commit`: run Ruff and the non-AI unit tests.
+- `git commit`: run Ruff and the non-AI tests.
 - `git push`: run the real Gemini integration tests. A valid `GEMINI_API_KEY`
   must exist in the local `.env`; a missing/invalid key or failed AI feature blocks
   the push. These tests make real API calls and may consume Gemini quota.
@@ -79,14 +80,14 @@ Run the same checks manually:
 
 ```bash
 uv run ruff check .
-uv run pytest tests/unit
+uv run pytest
 uv run pytest tests/ai -m ai
 uv run pre-commit run --all-files
 uv run pre-commit run --hook-stage pre-push --all-files
 ```
 
-GitHub Actions only runs Ruff and `tests/unit`, so CI never needs or exposes the
-Gemini API key.
+`uv run pytest` skips the `ai` tests by default. GitHub Actions only runs Ruff and
+those tests, so CI never needs or exposes the Gemini API key.
 
 ---
 
@@ -183,25 +184,27 @@ docker run -d \
 
 ---
 
-## 📝 Command List (Prefix: `.`)
+## 🧩 Features
 
-Anyone in the Group DM can use the following commands:
+Every folder in [`app/features/`](app/features) is a feature that the bot loads automatically.
+Type `.help` in Discord for the live command list (it is generated from the loaded features).
 
-### 💬 Text summary commands
-*   `.tomtat <limit>` (or `.sum_msgs`): Summarize the last N messages in the group chat (default 50 if unspecified, maximum 500 messages).
-*   `.tomtat_time <hours>` (or `.sum_time`): Summarize all messages from the last N hours (default 1 hour, maximum 12 hours, up to 500 total messages).
+| Feature | What it does |
+|---|---|
+| [`media`](app/features/media) | Auto-download TikTok videos/slideshows and Facebook Reels posted in the chat |
+| [`summarize`](app/features/summarize) | `.tomtat`, `.tomtat_time`, `.cau_hoi` – Gemini chat summaries and drama questions |
+| [`luck`](app/features/luck) | `.get_luck`, `.get_luck_v2` – daily luck, v2 with a locally generated pixel-art sprite |
+| [`gacha`](app/features/gacha) | `.gacha`, `.sd`, `.tui_do`, `.bxh` – daily item gacha with battles and a leaderboard |
+| [`taixiu`](app/features/taixiu) | `.taixiu` – 3-dice Tài Xỉu |
+| [`xinkeo`](app/features/xinkeo) | `.xinkeo` – traditional divination sticks with a Gemini reading |
+| [`tarot`](app/features/tarot) | `.tarot` – 4-card Tarot spread with a Gemini reading |
+| [`kinhdich`](app/features/kinhdich) | `.rutque`, `.luachon`, `.thongke_kinhdich` – I Ching readings |
+| [`danh_hieu`](app/features/danh_hieu) | `.danh_hieu` – daily funny titles for the group from the last 24h of chat |
+| [`music`](app/features/music) | `.play`, `.next`, `.queue`, `.join`, `.leave` – YouTube audio in voice calls |
 
-### 🎶 Voice call music commands
-*   `.join`: Ask the bot to join the ongoing group voice call.
-*   `.play <song name or YouTube link>`: Ask the bot to join the call (if not already in) and play music from YouTube (supports search by name or direct link).
-*   `.leave` (or `.stop`): Stop playback and disconnect the bot from the voice call.
+Each feature folder has its own `README.md` with commands, configuration, and stored data.
 
-### 🎲 Divination & Pixel-Art Luck commands
-*   `.get_luck` (or `.luck`, `.vanmay`): Roll your daily luck tier, symbol, and Gemini fortune reading (once per day).
-*   `.get_luck_v2` (or `.luck2`, `.luck_v2`, `.vanmay2`): Roll your daily luck tier with a Gemini-invented symbol and a `256×256` pixel-art sprite generated locally by the vendored `mini-pixel-art` (`m-p1`) ONNX model (serialized 1-thread queue for 1-CPU / 2-GB-RAM servers; separate once-per-day limit).
+## 🤝 Contributing
 
-```bash
-docker build -t discord-summarizer-bot .
-docker rm -f discord-bot
-docker run -d --name discord-bot --env-file .env --restart unless-stopped discord-summarizer-bot
-```
+New features are welcome! Copy [`app/features/_template`](app/features/_template), and read
+[CONTRIBUTING.md](CONTRIBUTING.md) (Vietnamese) for the structure, conventions, and checks.
