@@ -1,5 +1,1 @@
-"""Discord bot setup and command registration."""
-
-from app.bot.application import run
-
-__all__ = ["run"]
+"""Bot framework: client, feature loader, help and shared Discord helpers."""

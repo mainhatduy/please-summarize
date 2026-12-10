@@ -12,6 +12,5 @@ draft
 .pytest_cache
 .coverage
 app/database/gacha_data.json
-app/database/gacha_data.tmp
 app/database/danh_hieu_history.json
-app/database/danh_hieu_history.tmp
+app/database/*.tmp
