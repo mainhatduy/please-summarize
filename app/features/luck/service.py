@@ -1,7 +1,7 @@
 """
 Fortune Service – Random Vận May (Fortune Symbol & Tier)
 =========================================================
-Mỗi user được roll **1 lần/ngày** (reset 00:00 theo giờ server).
+Mỗi user được roll **1 lần/ngày** (reset 00:00 GMT+7).
 Kết quả gồm: Tier (SSS→D), biểu tượng bản mệnh (động vật hoặc rau củ quả), và lời bình do Gemini sinh
 dựa trên 77 tin nhắn gần nhất của user trong kênh.
 """
@@ -10,7 +10,7 @@ import logging
 import random
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
 from google import genai
@@ -151,7 +151,8 @@ TIERS: list[Tier] = [
     ),
 ]
 
-_TIER_WEIGHTS = [t.weight for t in TIERS]
+_LUCK_TIMEZONE = timezone(timedelta(hours=7))
+_NEW_YEAR_TIERS = [tier for tier in TIERS if tier.name in {"S", "SSS"}]
 
 HISTORY_FILE = DATA_DIR / "fortune_history.json"
 HISTORY_V2_FILE = DATA_DIR / "fortune_v2_history.json"
@@ -190,8 +191,13 @@ _FALLBACK_V2_SPECS: dict[str, list[tuple[str, str]]] = {
 }
 
 
-def _pick_tier() -> Tier:
-    return random.SystemRandom().choices(TIERS, weights=_TIER_WEIGHTS, k=1)[0]
+def _luck_time(requested_at: datetime | None) -> datetime:
+    return (requested_at or datetime.now(UTC)).astimezone(_LUCK_TIMEZONE)
+
+
+def _pick_tier(day: date) -> Tier:
+    tiers = _NEW_YEAR_TIERS if (day.month, day.day) == (1, 1) else TIERS
+    return random.SystemRandom().choices(tiers, weights=[tier.weight for tier in tiers], k=1)[0]
 
 
 def _has_rolled_today(history_file: Path, user_id: int, today: date) -> bool:
@@ -199,14 +205,15 @@ def _has_rolled_today(history_file: Path, user_id: int, today: date) -> bool:
     if not raw:
         return False
     try:
-        return datetime.fromisoformat(raw).date() == today
+        # Legacy timestamps have no offset and represent the server's local time.
+        return _luck_time(datetime.fromisoformat(raw)).date() == today
     except (TypeError, ValueError):
         return False
 
 
-def _record_roll(history_file: Path, user_id: int) -> None:
+def _record_roll(history_file: Path, user_id: int, local_time: datetime) -> None:
     history = load_json_dict(history_file)
-    history[str(user_id)] = datetime.now().isoformat()
+    history[str(user_id)] = local_time.isoformat()
     save_json_dict(history_file, history)
 
 
@@ -278,31 +285,39 @@ class FortuneService(GeminiService):
         )
         return self._generate_or(prompt, fallback=tier.fortune_msg)
 
-    def roll(self, user_id: int, messages: list[str] | None = None) -> FortuneResult:
+    def roll(
+        self,
+        user_id: int,
+        messages: list[str] | None = None,
+        *,
+        requested_at: datetime | None = None,
+    ) -> FortuneResult:
         """Roll vận may cho user (1 lần/ngày) kèm lời bình dựa trên ``messages``."""
-        if _has_rolled_today(self.history_file, user_id, date.today()):
+        local_time = _luck_time(requested_at)
+        today = local_time.date()
+        if _has_rolled_today(self.history_file, user_id, today):
             return FortuneResult(tier=None, symbol="", already_rolled=True)
 
-        tier = _pick_tier()
+        tier = _pick_tier(today)
         symbol = random.SystemRandom().choice(tier.symbols)
         fortune_msg = self.generate_fortune_msg(tier, symbol, messages or [])
-        _record_roll(self.history_file, user_id)
+        _record_roll(self.history_file, user_id, local_time)
         return FortuneResult(tier=tier, symbol=symbol, fortune_msg=fortune_msg)
 
     # ── `.get_luck_v2` ───────────────────────────────────────────────────────
 
-    def has_rolled_v2_today(self, user_id: int) -> bool:
+    def has_rolled_v2_today(self, user_id: int, *, requested_at: datetime | None = None) -> bool:
         """Return True if the user already completed `.get_luck_v2` today."""
-        return _has_rolled_today(self.history_v2_file, user_id, date.today())
+        return _has_rolled_today(self.history_v2_file, user_id, _luck_time(requested_at).date())
 
-    def record_v2_roll(self, user_id: int) -> None:
+    def record_v2_roll(self, user_id: int, *, requested_at: datetime | None = None) -> None:
         """Record today's `.get_luck_v2` roll for the user."""
-        _record_roll(self.history_v2_file, user_id)
+        _record_roll(self.history_v2_file, user_id, _luck_time(requested_at))
 
     @staticmethod
-    def roll_v2_tier() -> Tier:
+    def roll_v2_tier(*, requested_at: datetime | None = None) -> Tier:
         """Sample a luck tier using the configured tier weights."""
-        return _pick_tier()
+        return _pick_tier(_luck_time(requested_at).date())
 
     @staticmethod
     def _validate_pixel_prompt(prompt: str, vocab_words: frozenset[str] | None) -> str | None:

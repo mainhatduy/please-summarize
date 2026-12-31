@@ -13,7 +13,7 @@ from app.features.luck.pixel_art import PixelArtBusyError, PixelArtService
 from app.features.luck.service import FortuneService
 
 FORTUNE_MESSAGE_COUNT = 77
-_ALREADY_ROLLED = "Hãy quay lại vào **00:00 ngày mai** để thử lại nhé. 🌙"
+_ALREADY_ROLLED = "Hãy quay lại vào **00:00 ngày mai (GMT+7)** để thử lại nhé. 🌙"
 
 
 class LuckCog(Feature):
@@ -46,11 +46,13 @@ class LuckCog(Feature):
     @commands.command(
         name="get_luck",
         aliases=["luck", "vanmay"],
-        brief="Roll vận may hôm nay (1 lần/ngày, reset 00:00)",
+        brief="Roll vận may hôm nay (1 lần/ngày, reset 00:00 GMT+7)",
     )
     async def get_luck(self, ctx):
         user_messages = await self._fetch_recent_user_messages(ctx)
-        result = await asyncio.to_thread(self.fortune.roll, ctx.author.id, user_messages)
+        result = await asyncio.to_thread(
+            self.fortune.roll, ctx.author.id, user_messages, requested_at=ctx.message.created_at
+        )
         if result.already_rolled or result.tier is None:
             await ctx.send(
                 f"🎲 **{ctx.author.name}**, bạn đã roll vận may hôm nay rồi!\n{_ALREADY_ROLLED}"
@@ -71,13 +73,14 @@ class LuckCog(Feature):
     )
     async def get_luck_v2(self, ctx):
         user_id = ctx.author.id
+        requested_at = ctx.message.created_at
         if user_id in self._in_flight_v2_users:
             await ctx.send(
                 f"⏳ **{ctx.author.name}**, lượt `.get_luck_v2` của bạn đang được vẽ rồi, "
                 "chờ chút nhé!"
             )
             return
-        if self.fortune.has_rolled_v2_today(user_id):
+        if self.fortune.has_rolled_v2_today(user_id, requested_at=requested_at):
             await ctx.send(
                 f"🎲 **{ctx.author.name}**, bạn đã roll `.get_luck_v2` hôm nay rồi!\n"
                 f"{_ALREADY_ROLLED}"
@@ -96,7 +99,7 @@ class LuckCog(Feature):
                 f"🎨 **{ctx.author.name}** đang gieo quẻ vận may v2 và vẽ linh vật pixel art..."
             )
             user_messages = await self._fetch_recent_user_messages(ctx)
-            tier = self.fortune.roll_v2_tier()
+            tier = self.fortune.roll_v2_tier(requested_at=requested_at)
             spec = await asyncio.to_thread(
                 self.fortune.generate_v2_spec, tier, user_messages, self.pixel_art.vocab.keys()
             )
@@ -113,7 +116,7 @@ class LuckCog(Feature):
                 ),
                 file=discord.File(io.BytesIO(png_bytes), filename="luck_v2.png"),
             )
-            self.fortune.record_v2_roll(user_id)
+            self.fortune.record_v2_roll(user_id, requested_at=requested_at)
             log.info(
                 "[get_luck_v2] %s rolled Tier %s | prompt=%r | fallback=%s",
                 ctx.author,

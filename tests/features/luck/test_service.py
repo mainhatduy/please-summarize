@@ -1,5 +1,10 @@
+from datetime import datetime
+from random import SystemRandom
 from types import SimpleNamespace
 
+import pytest
+
+from app.core.storage import load_json_dict, save_json_dict
 from app.features.luck.pixel_art import PixelArtService
 from app.features.luck.service import _FALLBACK_V2_SPECS, TIERS, FortuneService
 
@@ -52,6 +57,70 @@ def test_v2_daily_history_is_independent_from_v1(tmp_path) -> None:
     service.record_v2_roll(101)
     assert service.has_rolled_v2_today(101) is True
     assert service.has_rolled_v2_today(202) is False
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "is_new_year"),
+    [
+        ("2026-12-31T16:59:59Z", False),
+        ("2026-12-31T17:00:00Z", True),
+        ("2027-01-01T16:59:59Z", True),
+        ("2027-01-01T17:00:00Z", False),
+    ],
+)
+def test_both_luck_commands_use_new_year_tiers_in_gmt_plus_7(
+    tmp_path, monkeypatch, timestamp, is_new_year
+) -> None:
+    service = FortuneService(client=_FakeClient(), history_file=tmp_path / "v1.json")
+    requested_at = datetime.fromisoformat(timestamp)
+    expected_names = ["SSS", "S"] if is_new_year else ["SSS", "S", "A", "B", "C", "D"]
+    expected_weights = [5, 10] if is_new_year else [5, 10, 14, 50, 20, 1]
+
+    def choose_last(_random, population, *, weights, k):
+        assert [tier.name for tier in population] == expected_names
+        assert weights == expected_weights
+        assert k == 1
+        return [population[-1]]
+
+    monkeypatch.setattr(SystemRandom, "choices", choose_last)
+
+    result = service.roll(user_id=101, requested_at=requested_at)
+    assert result.tier is not None
+    assert result.tier.name == expected_names[-1]
+    assert service.roll_v2_tier(requested_at=requested_at).name == expected_names[-1]
+
+
+def test_both_daily_limits_reset_at_midnight_gmt_plus_7(tmp_path) -> None:
+    v1_file = tmp_path / "v1.json"
+    v2_file = tmp_path / "v2.json"
+    service = FortuneService(client=_FakeClient(), history_file=v1_file, history_v2_file=v2_file)
+    before_midnight = datetime.fromisoformat("2026-12-31T16:59:59Z")
+    midnight = datetime.fromisoformat("2026-12-31T17:00:00Z")
+
+    assert not service.roll(101, requested_at=before_midnight).already_rolled
+    assert service.roll(101, requested_at=before_midnight).already_rolled
+    assert not service.roll(101, requested_at=midnight).already_rolled
+    assert service.roll(101, requested_at=midnight).already_rolled
+
+    service.record_v2_roll(101, requested_at=before_midnight)
+    assert service.has_rolled_v2_today(101, requested_at=before_midnight)
+    assert not service.has_rolled_v2_today(101, requested_at=midnight)
+    service.record_v2_roll(101, requested_at=midnight)
+    assert service.has_rolled_v2_today(101, requested_at=midnight)
+
+    for history_file in (v1_file, v2_file):
+        assert load_json_dict(history_file)["101"] == "2027-01-01T00:00:00+07:00"
+
+
+def test_legacy_local_history_is_converted_to_gmt_plus_7(tmp_path) -> None:
+    history_file = tmp_path / "legacy.json"
+    last_roll = datetime.fromisoformat("2026-12-31T17:00:00Z")
+    save_json_dict(history_file, {"101": last_roll.astimezone().replace(tzinfo=None).isoformat()})
+    service = FortuneService(client=_FakeClient(), history_v2_file=history_file)
+
+    assert service.has_rolled_v2_today(101, requested_at=last_roll)
+    next_midnight = datetime.fromisoformat("2027-01-01T17:00:00Z")
+    assert not service.has_rolled_v2_today(101, requested_at=next_midnight)
 
 
 def test_generate_v2_spec_parses_valid_gemini_payload() -> None:
